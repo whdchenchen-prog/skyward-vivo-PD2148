@@ -9,10 +9,18 @@ HAL，替换 recovery 服务，并加入 `skyward-system-init`、设备配置和
 本项目是非官方项目，与 vivo 没有隶属或授权关系。刷写 recovery 需要解锁
 bootloader，可能导致数据丢失或设备无法启动；请先备份，并自行承担风险。
 
+> **本仓库（分支 `pd2148`）是 iQOO Z5（PD2148 / V2148A）的移植**
+>
+> 基于 [Type010/skyward-vivo](https://github.com/Type010/skyward-vivo) 的 `v2.1` 标签，
+> 新增 `devices/PD2148.toml` 以及 HIDL Keymaster 4.1、无锁屏 CE key、Z5 显示/WiFi 等适配。
+> 改动清单、已知限制与构建/打包步骤见 **[README-PD2148.md](README-PD2148.md)**。
+> 非官方移植，与原作者、vivo 无隶属关系，协议仍为 GPL-3.0-or-later。
+
 ## 当前适配
 
 | 设备 | 型号 | 平台 | 屏幕 | 分区 | 测试原厂版本 |
 | --- | --- | --- | --- | --- | --- |
+| **vivo iQOO Z5（本分支移植）** | V2148A | SM7325 / yupik | 1080x2400 | A/B + dynamic（无 recovery / init_boot） | PD2148_A_8.12.36 |
 | vivo iQOO 11 Pro | V2254A | SM8550 | 1440x3200 | A/B + dynamic | PD2254_A_16.3.12.2.W10.V000L1 |
 | vivo iQOO 11S | V2304A | SM8550 | 1440x3200 | A/B + dynamic | PD2304_A_16.3.13.5.W10.V000L1 |
 | vivo iQOO 11 | V2243A | SM8550 | 1440x3200 | A/B + dynamic | PD2243_A_16.3.13.1.W10.V000L1 |
