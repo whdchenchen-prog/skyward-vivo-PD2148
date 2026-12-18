@@ -165,6 +165,11 @@ fn normal_max(max: u32) -> Result<u32> {
         .iter()
         .find(|(normal, _)| node.join(normal).exists())
         .with_context(|| format!("panel {name} gives its normal maximum as none of {NORMAL_MAX:?}"))?;
+    // A panel without the high-brightness property uses the whole sysfs
+    // range as its normal range, as the backlight's own maximum says.
+    if !node.join(full).exists() {
+        return Ok(max);
+    }
     let (normal, full) = (cell(normal)?, cell(full)?);
     ensure!(normal > 0 && normal <= full, "panel {name}: normal maximum {normal} out of {full}");
     Ok((f64::from(max) * f64::from(normal) / f64::from(full)).round() as u32)
@@ -1323,7 +1328,7 @@ impl<'a> Pages<'a> {
         // panel rested then, so the panel is put to rest and woken with a dark
         // frame, as every later wake wakes it, before the touchscreen is taken
         // in and told its settings: a controller at rest answers none of them.
-        if skyward_sys::runs_again() {
+        if skyward_sys::runs_again() && cfg.display.low_power {
             surface.rest()?;
             surface.present(&Canvas::new(w, h))?;
             surface.settle()?;
@@ -1838,10 +1843,16 @@ impl<'a> Pages<'a> {
             self.surface.speed_up()?;
             self.rested_at = None;
         } else if self.surface.is_on() {
-            // With the backlight off, the panel rests, and the touch
-            // controller following it stops drawing power.
-            self.surface.rest()?;
-            self.rested_at = Some(Instant::now());
+            if self.cfg.display.low_power {
+                // With the backlight off, the panel rests, and the touch
+                // controller following it stops drawing power.
+                self.surface.rest()?;
+                self.rested_at = Some(Instant::now());
+            }
+            // A panel whose driver takes neither the low-power mode nor a
+            // CRTC turned off and on again keeps its stream with the black
+            // frame the backlight went out over; lighting it shows the
+            // page again without touching the driver.
         } else if self.rested_at.is_some_and(|at| at.elapsed() >= REST) {
             // Rested long enough, the display goes off: the panel and the
             // display processor feeding it stop drawing power.

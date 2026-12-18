@@ -81,7 +81,7 @@ impl Message {
     }
 
     /// Hold on to bytes the driver will read, and say where they are.
-    fn keep(&mut self, bytes: Vec<u8>) -> u64 {
+    pub fn keep(&mut self, bytes: Vec<u8>) -> u64 {
         let bytes = bytes.into_boxed_slice();
         let at = bytes.as_ptr() as u64;
         self.held.push(bytes);
@@ -98,22 +98,32 @@ impl Message {
         frame.extend_from_slice(&[0; 4]);
         let frame_at = self.keep(frame);
         let parent = self.address(frame_at, FRAME_BYTES, None);
-        self.address(at, length, Some(parent));
+        self.address(at, length, Some((parent, 0)));
+    }
+
+    /// Write a buffer object pointing at `at`, inside `parent` at `parent_offset`
+    /// where it is carried by one, and give the handle the call's addresses
+    /// know it by. `bytes` has to have been held with [`Message::keep`] already.
+    pub fn buffer(&mut self, at: u64, length: usize, parent: Option<(usize, usize)>) -> usize {
+        self.address(at, length, parent)
     }
 
     /// Write an address among the values and say where it sits, which is
     /// how the driver finds it. The answer is which address this is, for
     /// the one pointing inside it to name.
-    fn address(&mut self, at: u64, length: usize, inside: Option<usize>) -> usize {
+    fn address(&mut self, at: u64, length: usize, parent: Option<(usize, usize)>) -> usize {
         let which = self.addresses.len();
         self.addresses.push(self.data.len() as u64);
+        let (flags, parent_handle, parent_offset) = match parent {
+            Some((handle, offset)) => (INSIDE_ANOTHER, handle as u64, offset as u64),
+            None => (0, 0, 0),
+        };
         self.data.extend_from_slice(&ADDRESS.to_le_bytes());
-        self.data.extend_from_slice(&inside.map_or(0, |_| INSIDE_ANOTHER).to_le_bytes());
+        self.data.extend_from_slice(&flags.to_le_bytes());
         self.data.extend_from_slice(&at.to_le_bytes());
         self.data.extend_from_slice(&(length as u64).to_le_bytes());
-        self.data.extend_from_slice(&(inside.unwrap_or(0) as u64).to_le_bytes());
-        // The address inside the frame is the frame's first field.
-        self.data.extend_from_slice(&0u64.to_le_bytes());
+        self.data.extend_from_slice(&parent_handle.to_le_bytes());
+        self.data.extend_from_slice(&parent_offset.to_le_bytes());
         self.pointed += (length as u64).next_multiple_of(WORD);
         which
     }
@@ -166,10 +176,10 @@ impl<'a> Answer<'a> {
         Ok(self.take(4)?[0] != 0)
     }
 
-    /// The bytes an address in the reply points at. The driver has already
-    /// moved them into this program's own room and rewritten the address,
-    /// so they are read where they lie.
-    pub fn pointed(&mut self) -> Result<&'a [u8]> {
+    /// The bytes an address in the reply points at, or nothing where the
+    /// service wrote the address for an empty buffer. A vector with no
+    /// elements still has its address in the reply, with a null pointer.
+    pub fn buffer(&mut self) -> Result<Option<&'a [u8]>> {
         let raw = self.take(ADDRESS_BYTES)?;
         let kind = u32::from_le_bytes(raw[0..4].try_into().expect("four bytes"));
         if kind != ADDRESS {
@@ -177,14 +187,22 @@ impl<'a> Answer<'a> {
         }
         let at = u64::from_le_bytes(raw[8..16].try_into().expect("eight bytes"));
         let length = u64::from_le_bytes(raw[16..24].try_into().expect("eight bytes"));
-        if at == 0 {
-            bail!("the service left out something the call asked for");
-        }
-        Ok(unsafe { std::slice::from_raw_parts(at as *const u8, length as usize) })
+        Ok((at != 0).then(|| unsafe { std::slice::from_raw_parts(at as *const u8, length as usize) }))
+    }
+
+    /// The bytes an address in the reply points at. The driver has already
+    /// moved them into this program's own room and rewritten the address,
+    /// so they are read where they lie.
+    pub fn pointed(&mut self) -> Result<&'a [u8]> {
+        self.buffer()?.context("the service left out something the call asked for")
+    }
+
+    pub fn u64(&mut self) -> Result<u64> {
+        Ok(u64::from_le_bytes(self.take(8)?.try_into().expect("eight bytes")))
     }
 
     /// Text the far side wrote as its own value rather than as a frame.
-    fn text(&mut self) -> Result<String> {
+    pub fn text(&mut self) -> Result<String> {
         let units = self.i32()?;
         if units < 0 {
             bail!("text of length {units} was read where some was expected");
@@ -255,7 +273,7 @@ pub fn describes(service: &crate::driver::Handle) -> Result<String> {
         bail!("the service answered a frame of {} bytes", frame.len());
     }
     let name = read.pointed().context("read the name of what the service serves")?;
-    Ok(String::from_utf8_lossy(name.trim_suffix(&[0])).into_owned())
+    Ok(String::from_utf8_lossy(name.strip_suffix(&[0]).unwrap_or(name)).into_owned())
 }
 
 #[cfg(test)]

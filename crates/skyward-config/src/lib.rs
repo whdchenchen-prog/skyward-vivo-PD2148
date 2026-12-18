@@ -140,8 +140,10 @@ pub struct Wlan {
     pub libraries: Vec<String>,
     /// The service it registers with the service directory as it starts,
     /// which the directory takes only from a program the running system
-    /// describes.
-    pub service: String,
+    /// describes. A supplicant the recovery runs on its own control
+    /// socket registers none, and says nothing here.
+    #[serde(default)]
+    pub service: Option<String>,
     /// The page the stock system asks over plain HTTP to tell whether a
     /// network reaches the internet, which answers 204 with nothing.
     pub probe: String,
@@ -327,6 +329,18 @@ pub struct Display {
     /// sliding over another rounds its leading corners to it.
     #[serde(default)]
     pub corner_radius: u32,
+    /// Whether a dark panel rests in its low-power mode (LP2) before it
+    /// goes off. A phone whose display driver cannot take that mode, as the
+    /// iQOO Z5's kernel panics in `dsi_panel_set_lp2` and leaves the panel
+    /// dark after a CRTC turned off and on again, says false here: the
+    /// backlight goes out over a black frame and the panel keeps its stream
+    /// until the page is lit again.
+    #[serde(default = "default_true")]
+    pub low_power: bool,
+}
+
+fn default_true() -> bool {
+    true
 }
 
 #[derive(Debug, Clone, Deserialize)]

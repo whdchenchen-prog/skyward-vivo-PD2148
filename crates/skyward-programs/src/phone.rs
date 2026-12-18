@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 /// in the order init reads them: the one the installed system keeps its
 /// directory for hardware services of the older kind on, and the phone's
 /// own.
-pub const PARTITIONS: [&str; 3] = ["system_ext", "vendor", "odm"];
+pub const PARTITIONS: [&str; 4] = ["system_ext", "vendor", "odm", "system"];
 
 /// The script of the phone's hardware, which the system's own first script
 /// has init read; the scripts of the phone's partitions hang off it.

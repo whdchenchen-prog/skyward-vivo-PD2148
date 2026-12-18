@@ -2750,7 +2750,7 @@ pub fn wlan_password(cx: &Ctx) -> Frame {
     let mut out = Vec::new();
     let top = t.m.content_top;
     let y = widgets::section_first(&mut c, t, f, top, &network.name);
-    let shown = if s.show_password { s.password.clone() } else { "•".repeat(s.password.chars().count()) };
+    let shown = if s.show_password { s.password.clone() } else { "●".repeat(s.password.chars().count()) };
     let (y, caret) = widgets::text_field(&mut c, t, f, y, &shown);
     let show = widgets::list(&mut c, t, f, y + t.m.card_gap, &[Row::new(l.pick(texts::wlan::SHOW_PASSWORD)).trail(Trail::Switch(s.show_password))]);
     out.extend(hits(&show.rows, &[Action::Toggle(Switch::ShowPassword)]));
@@ -2780,7 +2780,7 @@ pub fn wlan_add(cx: &Ctx) -> Frame {
     out.extend(hits(&security.rows, &[Action::ChooseSecurity]));
     if a.security.password() {
         let y = widgets::section(&mut c, t, f, security.bottom, l.pick(texts::wlan::PASSWORD));
-        let shown = if s.show_password { s.password.clone() } else { "•".repeat(s.password.chars().count()) };
+        let shown = if s.show_password { s.password.clone() } else { "●".repeat(s.password.chars().count()) };
         let (below, typed) = widgets::text_field(&mut c, t, f, y, &shown);
         out.push(Hit { rect: field(y), action: Action::TypeInto(Field::Password) });
         if a.field == Field::Password {

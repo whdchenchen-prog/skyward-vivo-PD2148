@@ -23,6 +23,14 @@ const INTERFACE: &str = "android.hardware.boot.IBootControl";
 /// Each of its methods is called by the name of the version it came with,
 /// which the service checks.
 pub const HARDWARE_SERVICE: &str = "android.hardware.boot@1.2::IBootControl";
+/// Phones that have no 1.2 service serve the same methods as 1.0, with
+/// the updates of 1.1. Which version is registered says which methods
+/// may be asked of it.
+const HARDWARE_VERSIONS: [&str; 3] = [
+    HARDWARE_SERVICE,
+    "android.hardware.boot@1.1::IBootControl",
+    "android.hardware.boot@1.0::IBootControl",
+];
 const FIRST: &str = "android.hardware.boot@1.0::IBootControl";
 /// The version that tells the bootloader where an update stands.
 const MERGE: &str = "android.hardware.boot@1.1::IBootControl";
@@ -38,6 +46,7 @@ const SET_SNAPSHOT_MERGE_STATUS: u32 = 11;
 
 /// The methods, numbered as the older kind numbers them: the first
 /// version's in their order, then those each later version added.
+const CURRENT: u32 = 2;
 const SET_ACTIVE: u32 = 4;
 const BOOTABLE: u32 = 6;
 const SUCCESSFUL: u32 = 7;
@@ -52,7 +61,7 @@ const YES: i32 = 1;
 /// The phone's boot control, as this program talks to it.
 pub enum BootControl<'a> {
     Newer(Handle<'a>),
-    Older(Handle<'a>),
+    Older(Handle<'a>, &'static str),
 }
 
 /// The slot the bootloader starts next, as the running boot control tells
@@ -101,15 +110,24 @@ impl<'a> BootControl<'a> {
             let control = service::find(binder, SERVICE)?.with_context(|| not_running(SERVICE))?;
             return Ok(BootControl::Newer(control));
         }
-        let control = hidl::find(hardware, HARDWARE_SERVICE, INSTANCE)?.with_context(|| not_running(HARDWARE_SERVICE))?;
-        Ok(BootControl::Older(control))
+        for version in HARDWARE_VERSIONS {
+            if let Some(control) = hidl::find(hardware, version, INSTANCE)? {
+                return Ok(BootControl::Older(control, version));
+            }
+        }
+        bail!("none of {} is running; the phone's boot control has to be started first", HARDWARE_VERSIONS.join(", "))
     }
 
     /// The slot the bootloader starts next.
     pub fn active(&self) -> Result<Slot> {
         let number = match self {
             BootControl::Newer(c) => newer(c, GET_ACTIVE, |_| {}, |r| r.i32()),
-            BootControl::Older(c) => older(c, HARDWARE_SERVICE, ACTIVE, |_| {}, |r| r.i32()),
+            BootControl::Older(c, version) => match *version {
+                HARDWARE_SERVICE => older(c, HARDWARE_SERVICE, ACTIVE, |_| {}, |r| r.i32()),
+                // 1.2 added the call that asks which slot starts next;
+                // before it the current slot is the one to report.
+                _ => older(c, FIRST, CURRENT, |_| {}, |r| r.i32()),
+            },
         }
         .context("ask which slot starts next")?;
         match number {
@@ -133,14 +151,14 @@ impl<'a> BootControl<'a> {
     fn bootable(&self, slot: Slot) -> Result<bool> {
         match self {
             BootControl::Newer(c) => newer(c, IS_BOOTABLE, |p| p.i32(slot.number() as i32), |r| r.bool()),
-            BootControl::Older(c) => older(c, FIRST, BOOTABLE, |m| m.u32(slot.number()), answered),
+            BootControl::Older(c, _) => older(c, FIRST, BOOTABLE, |m| m.u32(slot.number()), answered),
         }
     }
 
     fn successful(&self, slot: Slot) -> Result<bool> {
         match self {
             BootControl::Newer(c) => newer(c, IS_SUCCESSFUL, |p| p.i32(slot.number() as i32), |r| r.bool()),
-            BootControl::Older(c) => older(c, FIRST, SUCCESSFUL, |m| m.u32(slot.number()), answered),
+            BootControl::Older(c, _) => older(c, FIRST, SUCCESSFUL, |m| m.u32(slot.number()), answered),
         }
     }
 
@@ -148,7 +166,7 @@ impl<'a> BootControl<'a> {
     pub fn merge_status(&self) -> Result<MergeStatus> {
         let said = match self {
             BootControl::Newer(c) => newer(c, GET_MERGE_STATUS, |_| {}, |r| r.i32()),
-            BootControl::Older(c) => older(c, MERGE, MERGE_STATUS, |_| {}, |r| r.i32()),
+            BootControl::Older(c, _) => older(c, MERGE, MERGE_STATUS, |_| {}, |r| r.i32()),
         }
         .context("ask where an update stands")?;
         Ok(match said {
@@ -166,7 +184,7 @@ impl<'a> BootControl<'a> {
         let what = || format!("tell the bootloader an update stands at {status:?}");
         let done = match self {
             BootControl::Newer(c) => newer(c, SET_SNAPSHOT_MERGE_STATUS, |p| p.i32(status as i32), |_| Ok(true)),
-            BootControl::Older(c) => older(c, MERGE, SET_MERGE_STATUS, |m| m.u32(status as u32), |r| r.bool()),
+            BootControl::Older(c, _) => older(c, MERGE, SET_MERGE_STATUS, |m| m.u32(status as u32), |r| r.bool()),
         }
         .with_context(what)?;
         if !done {
@@ -181,7 +199,7 @@ impl<'a> BootControl<'a> {
         let what = || format!("have slot {} start next", slot.letter());
         match self {
             BootControl::Newer(c) => newer(c, SET_ACTIVE_SLOT, |p| p.i32(slot.number() as i32), |_| Ok(())).with_context(what),
-            BootControl::Older(c) => {
+            BootControl::Older(c, _) => {
                 // The answer is whether it worked, and why not in text it
                 // points at.
                 let why = older(c, FIRST, SET_ACTIVE, |m| m.u32(slot.number()), |r| {

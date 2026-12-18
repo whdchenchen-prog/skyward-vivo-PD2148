@@ -422,7 +422,11 @@ fn main() -> Result<()> {
         #[cfg(target_os = "android")]
         Cmd::Keymint { key, alias } => {
             let binder = skyward_binder::driver::Binder::open()?;
-            let service = skyward_crypto::keymint::KeyMint::open(&binder)?;
+            // On a running system the directory is the system's own copy of
+            // libbinder's, which reads the system mark on every call.
+            skyward_binder::service::choose_header(&binder)?;
+            let hardware = skyward_binder::driver::Binder::hardware()?;
+            let service = skyward_crypto::keymint::KeyMint::open(&binder, &hardware)?;
             let hw = service.hardware()?;
             println!(
                 "keymint {} version {} at security level {} by {}",
@@ -449,6 +453,8 @@ fn main() -> Result<()> {
             }
             let raw = stored.unwrap(skyward_crypto::keystore::Unwrap::Hardware(&service))?;
             println!("{} holds a key of {} bytes", key.display(), raw.len());
+            let ephemeral = service.ephemeral_storage_key(&raw)?;
+            println!("an ephemeral key for this boot is {} bytes: {}", ephemeral.len(), hex::encode(&ephemeral[..ephemeral.len().min(16)]));
             Ok(())
         }
         #[cfg(target_os = "android")]
@@ -457,6 +463,7 @@ fn main() -> Result<()> {
                 skyward_binder::driver::Binder::open()?,
                 skyward_binder::driver::Binder::hardware()?,
             );
+            skyward_binder::service::choose_header(&binder)?;
             let gatekeeper = skyward_crypto::gatekeeper::Gatekeeper::open(&binder, &hardware)?;
             println!(
                 "the credential service answers for {}",
@@ -500,10 +507,11 @@ fn main() -> Result<()> {
         } => {
             use skyward_crypto::data;
             let binder = skyward_binder::driver::Binder::open()?;
+            let hardware = skyward_binder::driver::Binder::hardware()?;
             // A partition the phone's table has encrypted in no way opens
             // with no key service.
             let service = match data::keyed()? {
-                true => Some(skyward_crypto::keymint::KeyMint::open(&binder)?),
+                true => Some(skyward_crypto::keymint::KeyMint::open(&binder, &hardware)?),
                 false => None,
             };
             let opening = data::open_without_credential(service.as_ref())?;
@@ -731,7 +739,7 @@ fn bring_up(cfg: &DeviceConfig, slot: skyward_vab::Slot, found: Result<keys::Fou
     if found.as_deref().is_ok_and(keys::serves_elements) {
         registering.push(skyward_omapi::SERVICE.to_string());
     }
-    registering.extend(cfg.wlan.iter().map(|w| w.service.clone()));
+    registering.extend(cfg.wlan.iter().filter_map(|w| w.service.clone()));
     // A program may register more than the recovery waits for, as the
     // WLAN's supplicant registers its maker's own service beside
     // Android's, and ends where the directory turns one of them away. So
@@ -899,6 +907,12 @@ fn mount_firmware(partition: &str) -> Result<()> {
     let entry = skyward_block::fstab::partition(partition)?
         .with_context(|| format!("the phone's own table does not mount {partition}"))?;
     let at = PathBuf::from(&entry.mount_point);
+    // The phone may already have mounted it as its own first stage does;
+    // what the programs need is for it to be reachable under both names.
+    if skyward_block::mount::is_mount_point(&at)? {
+        std::fs::create_dir_all(shown).with_context(|| format!("make {}", shown.display()))?;
+        return skyward_block::mount::bind(&at, shown);
+    }
     std::fs::create_dir_all(&at).with_context(|| format!("make {}", at.display()))?;
     // The loader's own options, not everything the table gives: a vfat
     // firmware partition is mounted read-only, and the extra words are
@@ -1315,6 +1329,7 @@ fn slot() -> Result<()> {
             skyward_binder::driver::Binder::open()?,
             skyward_binder::driver::Binder::hardware()?,
         );
+        skyward_binder::service::choose_header(&binder)?;
         let opened = BootControl::open(&binder, &hardware);
         match opened {
             Ok(control) => {

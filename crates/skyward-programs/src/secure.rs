@@ -10,9 +10,12 @@ use anyhow::{bail, ensure, Context, Result};
 use skyward_config::Service;
 use std::path::Path;
 
-/// The key service, and the packages whose services it serves besides: it
-/// is one program behind them all.
-const KEYS: &str = "android.hardware.security.keymint.IKeyMintDevice/default";
+/// The key service, by its package and its interface. A phone has it as
+/// AIDL KeyMint or, on one whose secure world still runs Keymaster, as a
+/// HIDL service of the older kind. The packages below are the ones the
+/// KeyMint program serves beside its own.
+const KEYS: (&str, &str) = ("android.hardware.security.keymint", "IKeyMintDevice");
+const OLD_KEYS: (&str, &str) = ("android.hardware.keymaster", "IKeymasterDevice");
 const KEY_PACKAGES: [&str; 3] = ["android.hardware.security.keymint", "android.hardware.security.secureclock", "android.hardware.security.sharedsecret"];
 
 /// The credential service and the boot control, each by its package and
@@ -144,8 +147,8 @@ enum Ready {
 }
 
 /// What to do, in order: start the listeners and the openers of the secure
-/// world, the key service, the directory for hardware services where the
-/// phone has services of the older kind, and the credential service; on a
+/// world, the directory for hardware services where the phone has services
+/// of the older kind, the key service, and the credential service; on a
 /// phone with a weaver, start what the weaver reaches its secure element
 /// through, serving Android's secure element service where that is what it
 /// goes through, and the weaver; and start the boot control.
@@ -161,14 +164,15 @@ pub fn steps(phone: &Phone) -> Result<Vec<Step>> {
         }
     }
 
-    ensure!(described(phone, Kind::Aidl, KEYS).is_some(), "the phone describes no {KEYS}");
-    let keys = behind(phone, "the key service", KEYS, |file| file.contains("keymint") && !file.contains("strongbox"))?;
-    let with_keys = |d: &Described| d.instance == INSTANCE && KEY_PACKAGES.contains(&d.package.as_str());
-    start(&mut out, started(phone, keys, Ready::Service(KEYS.into()), besides(phone, keys, KEYS, with_keys)));
-
+    let (keys, keys_kind) = offered(phone, KEYS)
+        .or_else(|| offered(phone, OLD_KEYS))
+        .context("the phone describes no key service")?;
     let (credentials, credentials_kind) = offered(phone, CREDENTIALS).context("the phone describes no credential service")?;
     let (boot, boot_kind) = offered(phone, BOOT).context("the phone describes no boot control")?;
-    if credentials_kind == Kind::Hidl || boot_kind == Kind::Hidl {
+
+    // The hardware services register with their own directory, so it has
+    // to be taking calls before any of them, the key service included.
+    if keys_kind == Kind::Hidl || credentials_kind == Kind::Hidl || boot_kind == Kind::Hidl {
         let directory = phone
             .programs
             .iter()
@@ -176,12 +180,38 @@ pub fn steps(phone: &Phone) -> Result<Vec<Step>> {
             .context("the phone has hardware services of the older kind, and no directory for them among the programs its scripts name")?;
         start(&mut out, started(phone, directory, Ready::Property(HARDWARE_DIRECTORY_READY), Vec::new()));
     }
+
+    // Keymaster's program is named after the version of its interface;
+    // there is often an older one on the phone as well, which must not be
+    // started in its place.
+    let version = keys.split_once('@').and_then(|(_, rest)| rest.split_once("::")).map_or("", |(v, _)| v);
+    let matches = |file: &str| match keys_kind {
+        Kind::Aidl => file.contains("keymint") && !file.contains("strongbox"),
+        Kind::Hidl => file.contains(&format!("keymaster@{version}-service")),
+    };
+    let program = behind(phone, "the key service", &keys, matches)?;
+    let registers = match keys_kind {
+        Kind::Aidl => {
+            let with_keys = |d: &Described| d.instance == INSTANCE && KEY_PACKAGES.contains(&d.package.as_str());
+            besides(phone, program, &keys, with_keys)
+        }
+        Kind::Hidl => Vec::new(),
+    };
     let ready = |name: String, kind: Kind| match kind {
         Kind::Aidl => Ready::Service(name),
         Kind::Hidl => Ready::HardwareService(name),
     };
+    start(&mut out, started(phone, program, ready(keys, keys_kind), registers));
+
     let alone = |_: &Described| false;
-    let program = behind(phone, "the credential service", &credentials, |file| file.contains("gatekeeper"))?;
+    // The installed system may also run gatekeeperd, which serves the
+    // newer kind; only the program named after the version we found
+    // serves the one we asked for.
+    let credential_version = credentials.split_once('@').and_then(|(_, rest)| rest.split_once("::")).map_or("", |(v, _)| v);
+    let program = behind(phone, "the credential service", &credentials, |file| match credentials_kind {
+        Kind::Aidl => file.contains("gatekeeperd") || file.contains("gatekeeper-service"),
+        Kind::Hidl => file.contains(&format!("gatekeeper@{credential_version}-service")),
+    })?;
     let registers = besides(phone, program, &credentials, alone);
     start(&mut out, started(phone, program, ready(credentials, credentials_kind), registers));
 

@@ -69,6 +69,10 @@ enum Cmd {
         /// The monospaced typeface's licence, which goes with it.
         #[arg(long)]
         mono_license: PathBuf,
+        /// The partition this image fills, as its AVB footer names it.
+        /// Phones whose recovery lives in boot need "boot" here.
+        #[arg(long, default_value = "recovery")]
+        partition: String,
         #[arg(long)]
         out: PathBuf,
     },
@@ -140,10 +144,14 @@ fn main() -> Result<()> {
             font,
             mono,
             mono_license,
+            partition,
             out,
         } => {
             let size = partition_size(&stock)?;
             let mut img = BootImage::read(&stock)?;
+            // A boot ramdisk of an older kernel is gzip; keep the stock
+            // compression so the kernel still unpacks it.
+            let gzip = img.ramdisk.starts_with(&[0x1f, 0x8b]);
             let mut rd = Ramdisk::decode(&img.ramdisk)?;
             // A stock recovery ramdisk has no third-party tree; refuse to build
             // on top of another custom recovery.
@@ -191,12 +199,12 @@ fn main() -> Result<()> {
                 paths::PROP_DEFAULT,
                 recovery_props(stock_props, replace_props),
             )?;
-            img.ramdisk = rd.encode()?;
+            img.ramdisk = if gzip { rd.encode_gzip()? } else { rd.encode()? };
             let bytes = img.to_bytes()?;
             write(
                 &out,
                 &img,
-                &avb::footed(&bytes, "recovery", size, &Sha256::digest(&bytes))?,
+                &avb::footed(&bytes, &partition, size, &Sha256::digest(&bytes))?,
             )
         }
         Cmd::Stock { config, out } => {

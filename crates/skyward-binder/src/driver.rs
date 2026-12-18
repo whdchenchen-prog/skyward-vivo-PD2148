@@ -177,7 +177,7 @@ impl Binder {
 
     /// Take the calls made on the objects served through this end, on the
     /// thread that asks, for as long as the driver gives them out.
-    pub fn serve(&self) -> Result<!> {
+    pub fn serve(&self) -> Result<::std::convert::Infallible> {
         ensure!(self.served.is_some(), "this end of the driver serves no object");
         let mut waiting = Waiting::default();
         waiting.tell(BC_ENTER_LOOPER, &[]);

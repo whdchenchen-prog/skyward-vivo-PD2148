@@ -121,16 +121,17 @@ pub struct Hardware {
 }
 
 /// The phone's key service, as this program talks to it.
-pub struct KeyMint<'a> {
+pub struct Aidl<'a> {
     device: Handle<'a>,
 }
 
-impl<'a> KeyMint<'a> {
-    /// Reach the running key service, or say that none is.
-    pub fn open(binder: &'a Binder) -> Result<KeyMint<'a>> {
-        let device = service::find(binder, SERVICE)?
-            .with_context(|| format!("{SERVICE} is not running; the phone's key service has to be started first"))?;
-        Ok(KeyMint { device })
+impl<'a> Aidl<'a> {
+    /// Reach the running AIDL key service, where the phone has one.
+    pub fn find(binder: &'a Binder) -> Result<Option<Aidl<'a>>> {
+        match service::find(binder, SERVICE).with_context(|| format!("look up {SERVICE}"))? {
+            Some(device) => Ok(Some(Aidl { device })),
+            None => Ok(None),
+        }
     }
 
     pub fn hardware(&self) -> Result<Hardware> {
@@ -335,5 +336,72 @@ impl<'a> KeyMint<'a> {
     pub fn usable(&self, key_blob: &[u8], app_id: &[u8]) -> Result<()> {
         let operation = self.begin(key_blob, app_id, &[0; NONCE_BYTES], None)?;
         self.abort(&operation)
+    }
+}
+
+
+/// The phone's key service, whichever kind it has: the newer AIDL KeyMint,
+/// where the phone describes one, or the older HIDL Keymaster 4.x that
+/// phones with a TrustZone Keymaster TA speak instead.
+pub enum KeyMint<'a> {
+    Aidl(Aidl<'a>),
+    #[cfg(target_os = "android")]
+    Hidl(crate::keymaster::Keymaster<'a>),
+}
+
+impl<'a> KeyMint<'a> {
+    /// Reach the running key service, or say that none is.
+    pub fn open(binder: &'a Binder, hardware: &'a Binder) -> Result<KeyMint<'a>> {
+        if let Some(aidl) = Aidl::find(binder)? {
+            return Ok(KeyMint::Aidl(aidl));
+        }
+        #[cfg(target_os = "android")]
+        if let Some(hidl) = crate::keymaster::Keymaster::find(hardware)? {
+            return Ok(KeyMint::Hidl(hidl));
+        }
+        let _ = hardware;
+        anyhow::bail!(
+            "neither {SERVICE} nor android.hardware.keymaster@4.1::IKeymasterDevice/default is running; the phone's key service has to be started first"
+        )
+    }
+
+    pub fn hardware(&self) -> Result<Hardware> {
+        match self {
+            KeyMint::Aidl(service) => service.hardware(),
+            #[cfg(target_os = "android")]
+            KeyMint::Hidl(service) => service.hardware(),
+        }
+    }
+
+    pub fn ephemeral_storage_key(&self, key: &[u8]) -> Result<Vec<u8>> {
+        match self {
+            KeyMint::Aidl(service) => service.ephemeral_storage_key(key),
+            #[cfg(target_os = "android")]
+            KeyMint::Hidl(service) => service.ephemeral_storage_key(key),
+        }
+    }
+
+    pub fn authorizations(&self, key_blob: &[u8], app_id: &[u8]) -> Result<Vec<(i32, i64)>> {
+        match self {
+            KeyMint::Aidl(service) => service.authorizations(key_blob, app_id),
+            #[cfg(target_os = "android")]
+            KeyMint::Hidl(service) => service.authorizations(key_blob, app_id),
+        }
+    }
+
+    pub fn gcm_decrypt(&self, key_blob: &[u8], app_id: &[u8], nonce: &[u8], body: &[u8], note: Option<&Token>) -> Result<Vec<u8>> {
+        match self {
+            KeyMint::Aidl(service) => service.gcm_decrypt(key_blob, app_id, nonce, body, note),
+            #[cfg(target_os = "android")]
+            KeyMint::Hidl(service) => service.gcm_decrypt(key_blob, app_id, nonce, body, note),
+        }
+    }
+
+    pub fn usable(&self, key_blob: &[u8], app_id: &[u8]) -> Result<()> {
+        match self {
+            KeyMint::Aidl(service) => service.usable(key_blob, app_id),
+            #[cfg(target_os = "android")]
+            KeyMint::Hidl(service) => service.usable(key_blob, app_id),
+        }
     }
 }

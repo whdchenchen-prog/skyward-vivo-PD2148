@@ -233,6 +233,16 @@ pub fn open_without_credential(keys: Option<&KeyMint>) -> Result<Opening> {
     let mut closed = Vec::new();
     let mut owner = Note::default();
     for user in open_users(service)? {
+        // A phone that keeps no blob for this user's secret never set a
+        // screen lock on them: the key service holds their key by itself,
+        // and there is nothing to ask them for.
+        if !blobs(user).is_dir() {
+            let note = open_user_without_blob(service, user)?;
+            if user == OWNER {
+                owner = note;
+            }
+            continue;
+        }
         let protector = protector(user)?;
         match protector.lock {
             None => {
@@ -466,9 +476,27 @@ fn made_up_credential(service: &KeyMint, user: u32, id: &str, owner: Option<&Tok
 const NONCE_BYTES: usize = 12;
 const TAG_BYTES: usize = 16;
 
-/// Let in the key for a user's own files, and give the note the secure
-/// world wrote for the secret behind their credential, which is what the
-/// keys the phone keeps for them are guarded by. `credential` is what the
+/// Open the own files of `user` where the phone keeps no synthetic
+/// password blob for them: a user it never gave a screen lock to, whose
+/// key the storage hardware holds by itself, as it holds the keys readable
+/// before anyone signs in. The blob is the only thing the credential path
+/// needs; where the phone carries none, there is no credential to ask for.
+fn open_user_without_blob(service: &KeyMint, user: u32) -> Result<Note> {
+    let mode = std::fs::read_to_string(FILE_MODE).with_context(|| format!("read {FILE_MODE}"))?;
+    let wrapped = crate::fscrypt::hardware_wrapped(mode.trim());
+    let dir = Path::new(USER_KEYS).join("ce").join(user.to_string()).join("current");
+    let raw = hardware_key(service, &dir, wrapped)
+        .with_context(|| format!("open user {user}'s own key, which the key service keeps for a user with no credential"))?;
+    crate::fscrypt::add_key(Path::new(MOUNT), &raw, wrapped)?;
+    if user == OWNER {
+        show_owner_storage()?;
+    }
+    Ok(Note::default())
+}
+
+/// Open the own files of `user`, and give the note the secure world wrote
+/// for the secret behind their credential, which is what the keys the
+/// phone keeps for them are guarded by. `credential` is what the
 /// user would type at their screen lock; a user who has set none needs
 /// none, and a user the phone made one up for needs `owner`, the note the
 /// owner's own secret gave. The owner's files open, their shared storage

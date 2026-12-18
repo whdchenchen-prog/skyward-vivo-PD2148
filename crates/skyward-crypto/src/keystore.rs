@@ -70,7 +70,14 @@ impl StoredKey {
             bail!("{} is written in layout {}, Skyward reads layout {VERSION}", dir.display(), version.trim());
         }
         if dir.join(FN_STRETCHING).exists() {
-            bail!("{} was written by an Android too old for Skyward to read", dir.display());
+            // Android 13's vold writes this file even where it stretched
+            // nothing. Only the stretching it says it did would put the
+            // key through something this reader does not do.
+            let stretching = fs::read_to_string(dir.join(FN_STRETCHING))
+                .with_context(|| format!("read {}", dir.join(FN_STRETCHING).display()))?;
+            if stretching.trim() != "nopassword" {
+                bail!("{} was written with {} stretching, which Skyward does not read", dir.display(), stretching.trim());
+            }
         }
         let secdiscardable_hash = match dir.join(FN_SECDISCARDABLE).exists() {
             true => hash_with_prefix(SECDISCARDABLE_PREFIX, &read(FN_SECDISCARDABLE)?),
@@ -230,7 +237,9 @@ mod tests {
         fs::write(dir.join(FN_VERSION), "1").unwrap();
         fs::write(dir.join(FN_ENCRYPTED_KEY), [0u8; 64]).unwrap();
         fs::write(dir.join(FN_STRETCHING), "scrypt 15 8 1").unwrap();
-        assert!(refusal(&dir).contains("too old"), "{}", refusal(&dir));
+        assert!(refusal(&dir).contains("stretching"), "{}", refusal(&dir));
+        fs::write(dir.join(FN_STRETCHING), "nopassword").unwrap();
+        assert!(StoredKey::load(&dir).is_ok(), "a 13's vold says it stretched nothing");
         fs::remove_file(dir.join(FN_STRETCHING)).unwrap();
         fs::write(dir.join(FN_VERSION), "2").unwrap();
         assert!(refusal(&dir).contains("layout 2"), "{}", refusal(&dir));

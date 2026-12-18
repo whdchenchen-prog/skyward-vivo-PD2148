@@ -10,7 +10,19 @@ use std::time::{Duration, Instant};
 
 /// Where a phone keeps the bundles of shared libraries its own partitions
 /// were built against.
-const BUNDLE_DIRS: [&str; 4] = ["/mnt/system_ext/apex", "/mnt/system/system/apex", "/mnt/product/apex", "/vendor/apex"];
+const BUNDLE_DIRS: [&str; 6] = [
+    "/mnt/system_ext/apex",
+    "/mnt/system/system/apex",
+    // A system-as-root image keeps its bundles at the top of the image,
+    // which is mounted at /mnt/system in recovery.
+    "/mnt/system/apex",
+    // Where the image keeps system_ext inside itself (no separate
+    // system_ext partition, as on the iQOO Z5): the vendor interface's
+    // bundle lives beside the system's own.
+    "/mnt/system/system/system_ext/apex",
+    "/mnt/product/apex",
+    "/vendor/apex",
+];
 
 /// The file inside a bundle that holds its filesystem. It is stored whole,
 /// so the bundle can be opened where it lies.
@@ -170,6 +182,11 @@ fn bundle(name: &str) -> Result<Option<PathBuf>> {
     let at = Path::new(BUNDLE_MOUNT).join(name);
     if skyward_block::mount::is_mount_point(&at)? {
         return Ok(Some(at));
+    }
+    // An older system keeps its bundles as folders already unpacked in
+    // the image, rather than as .apex archives to mount.
+    if let Some(dir) = BUNDLE_DIRS.iter().map(|d| Path::new(d).join(name)).find(|p| p.is_dir()) {
+        return Ok(Some(dir));
     }
     let Some(file) = BUNDLE_DIRS.iter().map(|d| Path::new(d).join(format!("{name}.apex"))).find(|p| p.is_file()) else {
         return Ok(None);

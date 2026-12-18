@@ -54,7 +54,14 @@ pub fn switch(config: &str, timeout: Duration) -> Result<()> {
         Err(e) => {
             // A function that did not come up must not leave the port with
             // none: adb is what the recovery can always serve.
-            let _ = start_adb(timeout);
+            match start_adb(timeout) {
+                Ok(()) => {
+                    let _ = crate::kmsg(&format!("the port went back to adb after {config} was not taken"));
+                }
+                Err(back) => {
+                    let _ = crate::kmsg(&format!("the port did not go back to adb after {config} was not taken: {back:#}"));
+                }
+            }
             Err(e)
         }
     }

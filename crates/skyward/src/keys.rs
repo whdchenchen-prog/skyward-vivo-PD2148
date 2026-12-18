@@ -60,8 +60,13 @@ fn read(slot: skyward_vab::Slot, libraries: Option<&Path>) -> Result<Phone> {
     let mut partitions = Vec::new();
     for name in PARTITIONS {
         let named = format!("{name}{}", slot.suffix());
-        let partition = mounted.iter().find(|m| m.partition == named).with_context(|| format!("{named} is not mounted"))?;
-        partitions.push(Partition::mounted(name, &partition.mount_point));
+        // Not every phone carries every partition: one with no system_ext
+        // still has all the scripts its keys need on the others.
+        let Some(partition) = mounted.iter().find(|m| m.partition == named) else { continue };
+        // A system partition is mounted as a system-as-root image, whose
+        // own files start one folder in; its scripts name them from /system.
+        let at = if name == "system" { partition.mount_point.join("system") } else { partition.mount_point.clone() };
+        partitions.push(Partition::mounted(name, at));
     }
     Phone::read(partitions, properties, libraries)
 }

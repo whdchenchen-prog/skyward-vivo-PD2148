@@ -1,0 +1,67 @@
+# Skyward-vivo device configuration for the iQOO Z5.
+# Platform: SM7325 / yupik, 1080x2400, A/B + dynamic partitions.
+# Android 13 keeps the kernel, the recovery ramdisk and the recovery
+# service together in the boot partition: there is no recovery or
+# init_boot partition to flash.
+
+[device]
+codename = "PD2148"
+brand = "vivo"
+model = "iQOO Z5"
+public_model = "V2148A"
+release_name = "iQOO Z5(PD2148)"
+soc = { hans = "高通骁龙®778G 移动平台", hant = "Snapdragon® 778G 行動平台", en = "Snapdragon® 778G Mobile Platform" }
+os_version_prop = "ro.vivo.build.version.incremental"
+
+[usb]
+# The stock property file keeps adbd secure; after data is erased no
+# authorized key is left, so the recovery's own values replace them.
+replace_stock_props = true
+
+[firmware]
+# The modem partition carries the WLAN firmware and board data.
+partition = "modem"
+
+[display]
+width = 1080
+height = 2400
+density = 480
+# The Z5 kernel (5.4.281) panics in dsi_panel_set_lp2 when the panel is put
+# into its low-power rest mode, and its panel stays dark after a CRTC is
+# turned off and on again; the backlight goes out over a black frame and
+# the panel keeps its stream instead.
+low_power = false
+
+[modules]
+# This phone has no vendor_dlkm partition; the modules are in vendor_boot
+# and in the installed vendor partition.
+sources = ["vendor_boot", "vendor"]
+# vivo touchscreen: vivo_ts over the stock input device (evdev).
+load = ["vivo_ts"]
+
+[wlan]
+# WCN6750 (qca6750). icnss2 and cnss2 are built into the kernel; the stock
+# recovery only loads the wlan driver module after telling the platform
+# driver to boot the chip.
+modules = ["qca_cld3_qca6750"]
+writes = [{ path = "/sys/kernel/icnss/wpss_boot", value = "1" }]
+# The driver asks for these through the firmware loader; in recovery they
+# are on the modem partition, mounted at /vendor/firmware_mnt.
+firmware = [
+  { name = "qca6750/regdb.bin", path = "/vendor/firmware_mnt/image/qca6750/regdb.bin" },
+  { name = "qca6750/bdwlan.elf", path = "/vendor/firmware_mnt/image/qca6750/bdwlan.elf" },
+  { name = "qca6750/bdwlan.bin", path = "/vendor/firmware_mnt/image/qca6750/bdwlan.bin" },
+  { name = "qca6750/qdss_trace_config.cfg", path = "/vendor/firmware_mnt/image/qca6750/qdss_trace_config.cfg" },
+  { name = "qca6750/Data.msc", path = "/vendor/firmware_mnt/image/qca6750/Data.msc" },
+]
+interface = "wlan0"
+# The vendor's supplicant runs as its own daemon on a control socket; it
+# registers no service of its own started this way.
+supplicant = "/vendor/bin/hw/wpa_supplicant"
+libraries = ["/system/lib64", "/vendor/lib64", "/vendor/lib64/hw"]
+probe = "http://connectivitycheck.gstatic.com/generate_204"
+
+[backup]
+# Baseband identity, the modem's golden copy, and the calibration vivo
+# keeps for the sensors, the fingerprint reader and the WLAN MAC.
+efs = ["modemst1", "modemst2", "fsg", "fsc", "persist"]
