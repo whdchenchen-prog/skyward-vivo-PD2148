@@ -111,6 +111,16 @@ pub fn serves_elements(steps: &[Step]) -> bool {
 /// the weaver that reaches its secure element through it starts. Each
 /// program names every folder its libraries are looked for in.
 pub fn start(steps: &[Step]) -> Result<()> {
+    // Vivo's gatekeeper HAL routes through the SPU (a secure processor the
+    // installed system keeps running) unless the vendor build property
+    // says otherwise; a recovery has neither the SPU nor its ION heap, and
+    // the HAL aborts on its first call. Its vendor build.prop sets this
+    // true in the installed system, where a recovery does not read it.
+    //
+    // The property is set before any program starts so the HAL reads it
+    // as it initializes; where a phone does not name it, setting it does
+    // nothing.
+    skyward_sys::set_prop("vendor.gatekeeper.disable_spu", "true")?;
     for step in steps {
         match step {
             Step::Start(program) => crate::services::start(std::slice::from_ref(program.as_ref()), None)?,

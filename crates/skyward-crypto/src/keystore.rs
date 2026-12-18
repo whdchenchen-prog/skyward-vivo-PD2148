@@ -71,11 +71,13 @@ impl StoredKey {
         }
         if dir.join(FN_STRETCHING).exists() {
             // Android 13's vold writes this file even where it stretched
-            // nothing. Only the stretching it says it did would put the
-            // key through something this reader does not do.
+            // nothing: `none` for a key the user's credential protects
+            // through the synthetic password, `nopassword` for one the key
+            // service wraps itself. Only the stretching it says it did
+            // would put the key through something this reader does not do.
             let stretching = fs::read_to_string(dir.join(FN_STRETCHING))
                 .with_context(|| format!("read {}", dir.join(FN_STRETCHING).display()))?;
-            if stretching.trim() != "nopassword" {
+            if !matches!(stretching.trim(), "none" | "nopassword") {
                 bail!("{} was written with {} stretching, which Skyward does not read", dir.display(), stretching.trim());
             }
         }

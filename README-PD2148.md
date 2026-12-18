@@ -37,6 +37,14 @@
 4. **无锁屏用户的 CE key**（`crates/skyward-crypto/src/data.rs`）
    - 新增 `open_user_without_blob()`：当用户没有 `spblob` 目录时，
      直接以 `Unwrap::Hardware` 解包 `user_keys/ce/<user>/current` 并 `add_key`。
+4b. **有锁屏密码（PIN/密码）的用户解密**
+   - `crates/skyward/src/keys.rs`：启动密钥服务前设置
+     `vendor.gatekeeper.disable_spu=true`。Z5 的 `vendor/build.prop` 里有这条属性，
+     但 recovery 不会加载 vendor build.prop；缺省时 vivo gatekeeper HAL 会走 SPU
+     路径，在 `KeymasterUtils::spu_init` 里申请 SPU ION heap（0x4000）失败直接 abort，
+     表现为 `the other side is gone`。
+   - `crates/skyward-crypto/src/keystore.rs`：`stretching` 文件接受 `none`
+     （设置锁屏密码后 vold 写入的值；无锁屏时为 `nopassword`）。
 5. **USB / MTP**（`crates/skyward-pack/src/mtp.rc`、`crates/skyward-sys/src/usb.rs`）
    - 去掉不存在的 `sys.usb.config_disable=0` 条件（否则从 `none` 切到
      `mtp,adb` 时 adbd 不再启动，`sys.usb.state` 卡在 `none`，拔插 USB 后 adb 断开）。
